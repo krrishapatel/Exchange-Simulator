@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/krrishapatel/Exchange-Simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/krrishapatel/Exchange-Simulator/actions/workflows/ci.yml)
 
-High-performance simulated exchange with a C++ matching engine, ML trading agents, and live visualization.
+A simulated exchange with a C++ matching engine, Python trading agents (heuristic and RL), and a live dashboard.
 
 ## Performance
 
@@ -15,7 +15,7 @@ Benchmarked on Apple Silicon (Release build):
 | Limit order match | ~118 ns | 8.5M matches/sec |
 | Market order sweep (5 levels) | ~1029 ns | 972K sweeps/sec |
 
-All operations well under the 1μs target.
+Everything except the 5-level market sweep is under the 1μs target.
 
 ## Architecture
 
@@ -31,12 +31,12 @@ All operations well under the 1μs target.
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-- **C++ Matching Engine**: Price-time priority order book with IOC/FOK/iceberg/stop/pegged orders, opening/closing auctions, zero-allocation memory pool
-- **Python Bindings**: pybind11 wrapper exposing the full engine API to Python
-- **Agent Framework**: BaseAgent interface, RandomAgent, Avellaneda-Stoikov MarketMaker
-- **RL Environment**: Gymnasium-compliant env for training trading agents with PPO/SAC
-- **Synthetic Data**: Hawkes process order flow with pre-built scenarios (calm, volatile, flash crash)
-- **Live Dashboard**: WebSocket server + React frontend with price chart, order book, trade feed, agent PnL
+- C++ matching engine: price-time priority order book with IOC/FOK/iceberg/stop/pegged orders, opening/closing auctions, zero-allocation memory pool
+- Python bindings: pybind11 wrapper exposing the full engine API to Python
+- Agent framework: BaseAgent interface, RandomAgent, Avellaneda-Stoikov MarketMaker
+- RL environment: Gymnasium-compliant env for training trading agents with PPO/SAC
+- Synthetic data: Hawkes process order flow with pre-built scenarios (calm, volatile, flash crash)
+- Live dashboard: WebSocket server + React frontend with price chart, order book, trade feed, agent PnL
 
 ## Quick Start
 
@@ -304,4 +304,4 @@ engine.submit(2, sell_order)  # Symbol 2 (isolated book)
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).

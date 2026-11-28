@@ -1,6 +1,6 @@
 # Exchange Simulator Dashboard
 
-Live visualization of the exchange simulation showing order book, price chart, trade feed, and agent performance.
+Live view of the simulation: order book, price chart, trade feed, and agent performance.
 
 ## Architecture
 
@@ -28,10 +28,10 @@ npm run dev
 
 Open http://localhost:3000
 
-## Features
+## Panels
 
-- **Order Book** — Live best bid/ask with 8-level depth
-- **Price Chart** — Canvas-rendered mid-price with gradient fill
-- **Trade Feed** — Scrolling list of recent executions
-- **Agent Panel** — Real-time PnL, inventory, and fill counts per agent
-- **Stats Bar** — Mid price, spread, book depth, total fills
+- Order book: best bid/ask with 8 levels of depth
+- Price chart: mid price drawn on a canvas
+- Trade feed: scrolling list of recent executions
+- Agent panel: PnL, inventory, and fill count per agent
+- Stats bar: mid price, spread, book depth, total fills
