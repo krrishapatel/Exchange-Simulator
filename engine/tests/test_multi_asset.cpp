@@ -1,5 +1,6 @@
 // engine/tests/test_multi_asset.cpp
 #include <gtest/gtest.h>
+#include <algorithm>
 #include "multi_asset_engine.hpp"
 
 using namespace exsim;
