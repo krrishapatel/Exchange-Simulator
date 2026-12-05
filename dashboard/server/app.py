@@ -136,8 +136,20 @@ clients: set = set()
 
 
 async def broadcast(message: str):
-    if clients:
-        await asyncio.gather(*(c.send(message) for c in clients))
+    # A tab can close between ticks. Its send then raises ConnectionClosed,
+    # which used to propagate out of gather() and kill the simulation loop,
+    # taking the server down for every other viewer. Drop that client instead.
+    targets = list(clients)
+    if not targets:
+        return
+    results = await asyncio.gather(
+        *(c.send(message) for c in targets), return_exceptions=True
+    )
+    for client, result in zip(targets, results):
+        if isinstance(result, websockets.ConnectionClosed):
+            clients.discard(client)
+        elif isinstance(result, Exception):
+            raise result
 
 
 async def simulation_loop():
@@ -161,6 +173,8 @@ async def handler(websocket):
             data = json.loads(message)
             if data.get("command") == "reset":
                 exchange.__init__()
+    except websockets.ConnectionClosed:
+        pass  # the tab closed; nothing to clean up beyond the finally
     finally:
         clients.discard(websocket)
 
