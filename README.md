@@ -1,5 +1,7 @@
 # Exchange Simulator
 
+**A mini stock exchange, tested on a real Nasdaq day.**
+
 [![CI](https://github.com/krrishapatel/Exchange-Simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/krrishapatel/Exchange-Simulator/actions/workflows/ci.yml)
 
 A simulated exchange with a C++ matching engine, tested by replaying a full day of real Nasdaq orders, plus Python trading agents (heuristic and RL) and a live dashboard.
@@ -73,8 +75,7 @@ exchange-simulator/
 │   │   ├── node_pool.hpp          # Reuses order storage
 │   │   ├── id_map.hpp             # Order id lookup in one flat array
 │   │   ├── order_book.hpp/cpp     # L2/L3 book, price-time priority
-│   │   ├── matching_engine.hpp/cpp # Execution engine + auction phases
-│   │   └── auction.hpp/cpp        # Opening/closing uncross
+│   │   └── matching_engine.hpp/cpp # Execution engine + auction phases
 │   ├── tests/                     # Google Test suite (83 tests)
 │   └── bench/                     # Google Benchmark suite, Nasdaq replay
 ├── bindings/                      # pybind11 Python wrapper
