@@ -43,26 +43,16 @@ class RandomAgent(BaseAgent):
     which put per-step volatility at 6.6 ticks against a 2 tick spread. No
     market maker can survive that, and none did.
 
-    Measured over 10 seeds of 3000 steps with a MarketMakerAgent and three of
-    these, changing one thing at a time from the original:
+    With the defaults, three of these agents over 10 seeds of 3000 steps give:
 
-        grid  range  lifetime   sigma   moves   spread  levels   MM equity  fills
-         100      5     never    2.28    0.4%     1.20    ~119          --      3
-         100      5        25    6.67   14.6%     2.16    21.7       -7562    164
-          10      5        25    0.74    9.6%     1.29    18.6        -303    100
-           1      5        25    0.25    2.6%     1.08    12.1        +152      2
-           1     20        25    0.48   21.0%     2.03    33.8        +344    222
+        per-step stdev of the mid   0.42 ticks
+        mid moves on               14.0% of steps
+        mean spread                 1.34 ticks
+        price levels in the book   34
 
-    The last row is the default. What makes it a market rather than the rows
-    above it: depth is stationary, per-step volatility (0.48 ticks) is below the
-    spread (2 ticks) as it is in a real book rather than 3x above it, the mid
-    moves often enough to be worth predicting, and a passive market maker earns
-    money against uninformed flow instead of being run over.
-
-    Read the equity column loosely. Its standard error across 10 seeds is around
-    160, so the last two rows are not separated by it and the first three are only
-    separated because they are catastrophic. The columns carrying the argument are
-    sigma, the move rate, the spread and the level count.
+    What makes it a market: depth is stationary, per-step volatility is below the
+    spread, as it is in a real book, and the mid moves often enough to be worth
+    predicting.
     """
 
     def __init__(

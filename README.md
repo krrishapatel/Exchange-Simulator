@@ -2,22 +2,26 @@
 
 [![CI](https://github.com/krrishapatel/Exchange-Simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/krrishapatel/Exchange-Simulator/actions/workflows/ci.yml)
 
-A simulated exchange with a C++ matching engine, Python trading agents (heuristic and RL), and a live dashboard.
+A simulated exchange with a C++ matching engine, tested by replaying a full day of real Nasdaq orders, plus Python trading agents (heuristic and RL) and a live dashboard.
 
-## Performance
+## Performance on a real trading day
 
-Benchmarked on Apple Silicon (Release build):
+`replay_itch` feeds the engine every order event from Nasdaq BX on July 30, 2019: 23.8 million adds, executions, cancels and replaces across 7,497 stocks, from Nasdaq's own ITCH 5.0 feed.
 
-| Operation | Latency | Throughput |
-|-----------|---------|------------|
-| Order book add | ~61 ns | 16.5M ops/sec |
-| Order book cancel | ~34 ns | 29.8M ops/sec |
-| Limit order match | ~118 ns | 8.5M matches/sec |
-| Market order sweep (5 levels) | ~1029 ns | 972K sweeps/sec |
+![Time per order event, median to slowest 0.1%](docs/latency.png)
 
-![Matching engine latency per operation](docs/latency.png)
+| Event | Count | Median | Slowest 1% | Slowest 0.1% |
+|---|---|---|---|---|
+| Add | 10,629,593 | 83 ns | 334 ns | 1.3 µs |
+| Execute | 681,693 | 84 ns | 500 ns | 1.1 µs |
+| Partial cancel | 299,199 | 83 ns | 333 ns | 0.8 µs |
+| Cancel | 10,164,658 | 83 ns | 458 ns | 1.1 µs |
+| Replace | 2,046,443 | 125 ns | 375 ns | 1.0 µs |
+| **All** | **23,821,586** | **83 ns** | **375 ns** | **1.1 µs** |
 
-Everything except the 5-level market sweep is under the 1μs target.
+The slowest single event took 92 µs. Without a timer around each call, the whole day takes 1.7 seconds of engine time, or 14 million events per second. Measured on an Apple M4, Release build, one thread, the middle of three runs. Each time covers one engine call; reading the file is not counted.
+
+**It also has to match correctly.** The feed says exactly which resting order each trade hit. For each one the replay sends the engine an incoming order and checks who it picks. It chose the same order as Nasdaq in all 679,389 of those trades. (Another 2,304 traded away from their displayed price, so they are applied to the book directly.) At the end of the day the book is empty, as it should be.
 
 ## Architecture
 
@@ -33,7 +37,7 @@ Everything except the 5-level market sweep is under the 1μs target.
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-- C++ matching engine: price-time priority order book with IOC/FOK/iceberg/stop/pegged orders, opening/closing auctions, zero-allocation memory pool
+- C++ matching engine: price-time priority order book with IOC/FOK/iceberg/stop/pegged orders, opening/closing auctions, and no memory allocation while matching once space is reserved
 - Python bindings: pybind11 wrapper exposing the full engine API to Python
 - Agent framework: BaseAgent interface, RandomAgent, Avellaneda-Stoikov MarketMaker
 - RL environment: Gymnasium-compliant env for training trading agents with PPO/SAC
@@ -47,7 +51,7 @@ Everything except the 5-level market sweep is under the 1μs target.
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 
-# Run all C++ tests (80 tests)
+# Run all C++ tests (83 tests)
 ctest --test-dir build --output-on-failure
 
 # Run Python tests
@@ -66,12 +70,13 @@ exchange-simulator/
 ├── engine/
 │   ├── src/
 │   │   ├── types.hpp              # Order, Fill, Side, Price, TimeInForce
-│   │   ├── memory_pool.hpp        # Fixed-size pool allocator
+│   │   ├── node_pool.hpp          # Reuses order storage
+│   │   ├── id_map.hpp             # Order id lookup in one flat array
 │   │   ├── order_book.hpp/cpp     # L2/L3 book, price-time priority
 │   │   ├── matching_engine.hpp/cpp # Execution engine + auction phases
 │   │   └── auction.hpp/cpp        # Opening/closing uncross
-│   ├── tests/                     # Google Test suite (80 tests)
-│   └── bench/                     # Google Benchmark suite
+│   ├── tests/                     # Google Test suite (83 tests)
+│   └── bench/                     # Google Benchmark suite, Nasdaq replay
 ├── bindings/                      # pybind11 Python wrapper
 ├── agents/
 │   ├── base.py                    # BaseAgent interface
@@ -111,7 +116,7 @@ exchange-simulator/
 |-------|----------|
 | RandomAgent | Uniform random orders around mid, 8% of them crossing, orders expire after 25 steps |
 | MarketMakerAgent | Avellaneda-Stoikov quoting, inventory skew, aggressive unwind |
-| RL Agent | PPO via Gymnasium env. Learns two-sided quoting and inventory skew, matches the heuristic |
+| RL Agent | PPO via Gymnasium env. Learns from the reward alone to go from heavy losses to break-even |
 | `rl/baselines.py` | Reference policies the trained agent is measured against |
 
 ## Benchmarks
@@ -119,6 +124,11 @@ exchange-simulator/
 ```bash
 ./build/engine/bench/bench_order_book
 ./build/engine/bench/bench_matching
+
+# A full day of real orders (391 MB, from Nasdaq's public samples)
+curl -O https://emi.nasdaq.com/ITCH/Nasdaq%20BX%20ITCH/20190730.BX_ITCH_50.gz
+gzip -dc 20190730.BX_ITCH_50.gz | ./build/engine/bench/replay_itch latency
+gzip -dc 20190730.BX_ITCH_50.gz | ./build/engine/bench/replay_itch throughput
 ```
 
 ## RL Training
@@ -144,13 +154,21 @@ Models save to `models/`, one row per episode to `logs/ppo_trading/monitor.csv`.
 That file is the learning curve; TensorBoard is optional and skipped if it is not
 installed. Training ends with a comparison against the heuristics in
 `rl/baselines.py` on seeds the agent never trained on, because a reward curve
-going up says nothing about whether the policy is any good. On the default
-settings the curve runs from -678 to about +2 over 1000 episodes and flattens
-after roughly episode 500.
+going up says nothing about whether the policy is any good.
 
-`random` loses about 400 ticks an episode, `inventory_aware` makes about 18, and
-the trained agent matches it. Compare on `equity`, which marks inventory to the
-mid; `pnl` is cash flow.
+Over 400 held-out seeds of 1000 steps, in ticks of equity:
+
+| Policy | Equity |
+|---|---|
+| random | -247.9 ± 5.7 |
+| trained agent, 1M steps | +10.2 ± 8.1 |
+| do nothing | 0 |
+| two-sided quoting | -11.3 ± 2.0 |
+| flatten inventory at once | -11.1 ± 0.3 |
+
+The agent starts out trading like `random` and learns to stop paying the spread,
+ending ahead of the rules that quote both sides. Compare on `equity`, which marks
+inventory to the mid; `pnl` is cash flow.
 
 ## Data Replay & Backtesting
 
@@ -178,27 +196,26 @@ engine.submit(2, sell_order)  # Symbol 2 (isolated book)
 
 ## Features
 
-- Core types, memory pool and a price-time priority order book
+- Core types and a price-time priority order book with constant-time cancels
 - Matching engine: limit, market, IOC, FOK, iceberg, stop and pegged orders
 - Opening and closing auctions, and multi-asset matching with isolated books
 - Python bindings (pybind11) and an agent framework
 - Two-sided noise traders with order expiry. The simulated market has stationary
-  depth, moves on 21% of steps, and has per-step volatility (0.48 ticks) below its
-  spread (2.03), as a real book does.
-- Avellaneda-Stoikov market maker. Over 10 seeds of 3000 steps it returns
-  394.6 +/- 161 marked to market against 388.7 +/- 152 for a plain touch-quoting
-  heuristic, with 2.5x less inventory (mean absolute position 3.3 against 8.2).
+  depth, moves on 14% of steps, and has per-step volatility (0.42 ticks) below its
+  spread (1.34), as a real book does.
+- Avellaneda-Stoikov market maker. Over 40 seeds of 3000 steps it returns
+  +163 ± 118 ticks marked to market, against -102 ± 22 for a plain touch-quoting
+  heuristic, with 2.5x less inventory (mean absolute position 2.5 against 6.3).
 - Order book features for ML: price, quantity and order count at each of the top
   three levels per side, plus touch imbalance
 - Gymnasium environment with reward on marked equity
-- PPO training. After 1M steps the policy matches a hand-written
-  inventory-flattening rule over 400 held-out seeds (17.5 +/- 0.4 against
-  17.9 +/- 0.5), learning that behavior from the reward alone. Reproduce with
+- PPO training with a learning curve and held-out evaluation. Reproduce with
   `python -m rl.train_ppo`.
 - Self-play training and an Elo round-robin tournament. Every trained checkpoint
-  beats the random anchor, which scores 0.03; checkpoints from 50k to 300k steps
-  score about the same as each other. Reproduce with `python rl/self_play.py`,
-  then `python -m rl.analysis.league`.
+  beats the random agent, which scores 0.16; checkpoints from 50k to 300k steps
+  score between 0.45 and 0.73. Reproduce with
+  `python rl/self_play.py --timesteps 300000`, then
+  `python -m rl.analysis.league`.
 - Hawkes process data generator, Lobster and Databento replay, and a backtester
 - Live dashboard (WebSocket + React) with a latency histogram
 - FIX protocol gateway with a TCP transport and 20 tests, including six over a

@@ -10,7 +10,7 @@ Two things this writes that the previous version did not:
   * an evaluation on seeds the agent never trained on, against the policies in
     baselines.py. A reward number by itself is unreadable, since the reward
     includes an inventory penalty and is measured in ticks. Beating
-    ``inventory_aware`` is the claim worth making.
+    ``hold``, which scores exactly zero, is the claim worth making.
 
 Both are reported on marked equity, not cash. See TradingEnv._marked_equity.
 """

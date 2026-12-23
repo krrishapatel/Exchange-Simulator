@@ -1,29 +1,52 @@
 // engine/src/order_book.hpp
 #pragma once
 
+#include "id_map.hpp"
+#include "node_pool.hpp"
 #include "types.hpp"
 #include <cstddef>
-#include <map>
-#include <unordered_map>
-#include <list>
+#include <utility>
 #include <vector>
 
 namespace exsim {
 
+// A resting order and its neighbours in the queue at its price.
 struct OrderNode {
     Order order;
-    // Intrusive list pointers managed by std::list for now;
-    // will optimize to raw intrusive list in Task 5 (optimization pass)
+    OrderNode* prev = nullptr;
+    OrderNode* next = nullptr;
+};
+
+// The queue at one price, oldest first. The links live in the nodes, so joining
+// or leaving the queue never allocates.
+class OrderQueue {
+public:
+    [[nodiscard]] bool empty() const noexcept { return head_ == nullptr; }
+    [[nodiscard]] OrderNode& front() noexcept { return *head_; }
+    [[nodiscard]] const OrderNode& front() const noexcept { return *head_; }
+
+    void push_back(OrderNode* n) noexcept {
+        n->prev = tail_;
+        n->next = nullptr;
+        (tail_ ? tail_->next : head_) = n;
+        tail_ = n;
+    }
+
+    void erase(OrderNode* n) noexcept {
+        (n->prev ? n->prev->next : head_) = n->next;
+        (n->next ? n->next->prev : tail_) = n->prev;
+    }
+
+private:
+    OrderNode* head_ = nullptr;
+    OrderNode* tail_ = nullptr;
 };
 
 struct PriceLevel {
-    Price price;
-    Quantity total_quantity;
-    size_t order_count;
-    std::list<OrderNode> orders;
-
-    PriceLevel() : price(0), total_quantity(0), order_count(0) {}
-    explicit PriceLevel(Price p) : price(p), total_quantity(0), order_count(0) {}
+    Price price = 0;
+    Quantity total_quantity = 0;
+    size_t order_count = 0;
+    OrderQueue orders;
 };
 
 // One price level, flattened for reading. l2_bids/l2_asks hand these out so a
@@ -42,6 +65,13 @@ public:
     bool add(const Order& order);
     CancelResult cancel(OrderId id);
 
+    // Take `quantity` shares off a resting order. It keeps its place in the
+    // queue, and leaves the book if nothing remains.
+    CancelResult reduce(OrderId id, Quantity quantity);
+
+    // The resting order with this id, or nullptr.
+    [[nodiscard]] const Order* find(OrderId id) const noexcept;
+
     [[nodiscard]] const PriceLevel* best_bid() const noexcept;
     [[nodiscard]] const PriceLevel* best_ask() const noexcept;
     [[nodiscard]] PriceLevel* best_bid() noexcept;
@@ -58,27 +88,26 @@ public:
     [[nodiscard]] std::vector<LevelView> l2_bids(size_t max_levels) const;
     [[nodiscard]] std::vector<LevelView> l2_asks(size_t max_levels) const;
 
-    // Const iterators for liquidity scanning (FOK pre-check)
-    using BidsMap = std::map<Price, PriceLevel, std::greater<Price>>;
-    using AsksMap = std::map<Price, PriceLevel, std::less<Price>>;
+    // Make room up front, so that a book of up to this many resting orders
+    // never allocates after this call.
+    void reserve(size_t orders, size_t levels_per_side);
 
-    [[nodiscard]] BidsMap::const_iterator bids_begin() const noexcept { return bids_.cbegin(); }
-    [[nodiscard]] BidsMap::const_iterator bids_end() const noexcept { return bids_.cend(); }
-    [[nodiscard]] AsksMap::const_iterator asks_begin() const noexcept { return asks_.cbegin(); }
-    [[nodiscard]] AsksMap::const_iterator asks_end() const noexcept { return asks_.cend(); }
+    // Levels are kept in one sorted array per side with the best price last.
+    // Nearly all activity is close to the best price, so adding or removing a
+    // level moves few others. Iterating goes from the best price outwards.
+    using Levels = std::vector<std::pair<Price, PriceLevel>>;
+    using LevelIterator = Levels::const_reverse_iterator;
+
+    [[nodiscard]] LevelIterator bids_begin() const noexcept { return bids_.crbegin(); }
+    [[nodiscard]] LevelIterator bids_end() const noexcept { return bids_.crend(); }
+    [[nodiscard]] LevelIterator asks_begin() const noexcept { return asks_.crbegin(); }
+    [[nodiscard]] LevelIterator asks_end() const noexcept { return asks_.crend(); }
 
 private:
-    // Bids: highest price first (reverse order)
-    std::map<Price, PriceLevel, std::greater<Price>> bids_;
-    // Asks: lowest price first (natural order)
-    std::map<Price, PriceLevel, std::less<Price>> asks_;
-    // Fast lookup by order ID
-    struct OrderLocation {
-        Side side;
-        Price price;
-        std::list<OrderNode>::iterator it;
-    };
-    std::unordered_map<OrderId, OrderLocation> order_map_;
+    Levels bids_;  // lowest price first, so the best bid is last
+    Levels asks_;  // highest price first, so the best ask is last
+    NodePool<OrderNode> pool_;
+    IdMap<OrderNode> by_id_;
 };
 
 } // namespace exsim

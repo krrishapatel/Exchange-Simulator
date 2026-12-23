@@ -134,3 +134,25 @@ TEST_F(MatchingEngineTest, CancelOrder) {
     EXPECT_EQ(result, CancelResult::Success);
     EXPECT_EQ(engine.book().best_ask(), nullptr);
 }
+
+// Emptying a level must not carry the order on to prices past its limit.
+TEST(LimitPriceTest, LimitOrderStopsAtItsLimitAfterClearingALevel) {
+    MatchingEngine engine;
+    auto make = [](OrderId id, Side side, Price price, Quantity quantity) {
+        Order o{};
+        o.id = id;
+        o.side = side;
+        o.price = price;
+        o.quantity = quantity;
+        return o;
+    };
+    Order ask1 = make(1, Side::Sell, 1000, 10), ask2 = make(2, Side::Sell, 1001, 10);
+    engine.submit(ask1);
+    engine.submit(ask2);
+    Order buy = make(3, Side::Buy, 1000, 20);
+    auto fills = engine.submit(buy);
+    ASSERT_EQ(fills.size(), 1u);
+    EXPECT_EQ(fills[0].price, 1000);
+    EXPECT_EQ(engine.book().best_bid()->price, 1000);  // the rest waits at its limit
+    EXPECT_EQ(engine.book().best_bid()->total_quantity, 10u);
+}

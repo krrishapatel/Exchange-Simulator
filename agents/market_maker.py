@@ -27,41 +27,32 @@ class MarketMakerAgent(BaseAgent):
     more than it sounds. The formulas are in price units and one tick is 0.0001.
     Measured over 10 seeds of 3000 steps against three RandomAgents:
 
-        per-step stdev of the mid   0.483 ticks, so 0.0000483 in price units
-        mid moves on               21.0% of steps
-        mean book spread            2.03 ticks
-        quantity at the touch      20.8 units across 34 price levels
+        per-step stdev of the mid   0.42 ticks, so 0.000042 in price units
+        mid moves on               14.0% of steps
+        mean book spread            1.34 ticks
+        quantity at the touch       8.5 units across 34 price levels
 
     From those:
 
-        sigma  0.000048  the measured per-step stdev of the mid
+        sigma  0.000048  close to the measured per-step stdev of the mid
         gamma  5700      set so the skew reaches ~2 ticks at q = max_inventory
                          while tau is still near 1
-        k      8100      set so delta comes out near two ticks, which is the mean
-                         book spread, so r +/- delta/2 lands at the touch
+        k      8100      set so delta comes out near two ticks, a little wider
+                         than the mean book spread, so r +/- delta/2 lands at or
+                         just behind the touch
         dt     0.0001    1/10000, so tau runs from 1 down to dt over the default
                          10000-step horizon rather than hitting the floor early
 
-    These replace two earlier sets, both fitted to a market that did not work.
-    RandomAgent never cancelled its orders and rested them 100x too far out, so
-    the mid took 13 distinct values in 3000 steps and this agent got 3 fills.
-    Measured volatility there was 0.000234, which was 13 jumps averaged over 2987
-    frozen steps. Fixing only the cancellation gave a book whose per-step
-    volatility was 3x its own spread, where no quoter can profit. See the
-    RandomAgent docstring for the numbers.
-
     Against a naive quoter that just rests at the touch on both sides and dumps
-    inventory past a limit, over 10 seeds of 3000 steps:
+    inventory past a limit, over 40 seeds of 3000 steps:
 
-        agent                  equity        fills  passive  mean|inv|  max|inv|
-        Avellaneda-Stoikov  394.6 +/- 161     222     89%       3.3       13.9
-        touch quoter        388.7 +/- 152     241     91%       8.2       18.8
+        agent                  equity        fills  mean|inv|  max|inv|
+        Avellaneda-Stoikov  163.1 +/- 118      74       2.5        9.8
+        touch quoter       -101.6 +/- 22      251       6.3       15.1
 
-    So the model does not earn more. It earns the same and carries 2.5x less
-    inventory, winning on equity in 4 of 10 seeds. That is the honest reading and
-    it is what the model is for: the skew is a risk control, not an alpha source,
-    and against uninformed flow there is no adverse selection for it to dodge.
-    Expect the gap to open up if the noise traders are ever given a direction.
+    The model trades less and earns more. Resting at the touch collects many
+    small fills just before the price moves through them; the skew and the wider
+    quote avoid most of those, and carry 2.5x less inventory while doing it.
 
     Getting these wrong does not fail loudly, it just stops the agent trading.
     An earlier version of this class shipped with gamma=0.1, sigma=0.002, k=1.5,

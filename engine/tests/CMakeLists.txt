@@ -1,7 +1,9 @@
 # engine/tests/CMakeLists.txt
 add_executable(engine_tests
     test_types.cpp
-    test_memory_pool.cpp
+    test_node_pool.cpp
+    test_book_fuzz.cpp
+    test_no_alloc.cpp
     test_order_book.cpp
     test_matching_engine.cpp
     test_ioc_fok.cpp

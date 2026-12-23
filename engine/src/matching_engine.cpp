@@ -7,38 +7,45 @@
 namespace exsim {
 
 std::vector<Fill> MatchingEngine::submit(Order& order) {
+    std::vector<Fill> fills;
+    submit(order, fills);
+    return fills;
+}
+
+void MatchingEngine::submit(Order& order, std::vector<Fill>& fills) {
+    fills.clear();
     current_ts_ = order.timestamp;
 
     // In PreOpen phase, accept orders without matching
     if (phase_ == Phase::PreOpen) {
         add_to_book_no_match(order);
-        return {};
+        return;
     }
 
     switch (order.type) {
         case OrderType::Limit: {
-            auto fills = match_limit(order);
+            match_limit(order, fills);
             if (!fills.empty()) {
                 last_trade_price_ = fills.back().price;
                 check_stop_triggers(last_trade_price_, fills);
                 reprice_pegged_orders(fills);
             }
-            return fills;
+            return;
         }
         case OrderType::Market: {
-            auto fills = match_market(order);
+            match_against_book(order, fills);  // never rests on the book
             if (!fills.empty()) {
                 last_trade_price_ = fills.back().price;
                 check_stop_triggers(last_trade_price_, fills);
                 reprice_pegged_orders(fills);
             }
-            return fills;
+            return;
         }
         case OrderType::Stop:
         case OrderType::StopLimit:
             // Stop orders don't match immediately; store them dormant
             stop_orders_.push_back(order);
-            return {};
+            return;
         case OrderType::Pegged: {
             // Calculate initial price based on current best bid/ask + offset
             Price ref_price = 0;
@@ -46,7 +53,7 @@ std::vector<Fill> MatchingEngine::submit(Order& order) {
                 const auto* best = book_.best_bid();
                 if (!best) {
                     // No reference price available; reject the order
-                    return {};
+                    return;
                 }
                 ref_price = best->price - order.peg_offset;
                 // Cap: pegged buy cannot cross the spread
@@ -58,7 +65,7 @@ std::vector<Fill> MatchingEngine::submit(Order& order) {
                 const auto* best = book_.best_ask();
                 if (!best) {
                     // No reference price available; reject the order
-                    return {};
+                    return;
                 }
                 ref_price = best->price + order.peg_offset;
                 // Cap: pegged sell cannot cross the spread
@@ -75,26 +82,29 @@ std::vector<Fill> MatchingEngine::submit(Order& order) {
             limit_order.type = OrderType::Limit;
             limit_order.tif = TimeInForce::GTC;
             book_.add(limit_order);
-            return {};
+            return;
         }
     }
-    return {};
 }
 
 CancelResult MatchingEngine::cancel(OrderId id) {
     return book_.cancel(id);
 }
 
-std::vector<Fill> MatchingEngine::match_limit(Order& order) {
+CancelResult MatchingEngine::reduce(OrderId id, Quantity quantity) {
+    return book_.reduce(id, quantity);
+}
+
+void MatchingEngine::match_limit(Order& order, std::vector<Fill>& fills) {
     // FOK: reject entirely if full quantity is not available
     if (order.tif == TimeInForce::FOK) {
         Quantity available = available_quantity(order);
         if (available < order.quantity) {
-            return {};
+            return;
         }
     }
 
-    auto fills = match_against_book(order);
+    match_against_book(order, fills);
 
     // Rest remaining quantity on the book (GTC orders only)
     if (order.remaining() > 0 && order.tif == TimeInForce::GTC) {
@@ -106,115 +116,42 @@ std::vector<Fill> MatchingEngine::match_limit(Order& order) {
         }
     }
     // IOC/FOK: remaining quantity is discarded (no rest on book)
-    return fills;
 }
 
-std::vector<Fill> MatchingEngine::match_market(Order& order) {
-    // Market orders match what's available, don't rest on the book
-    return match_against_book(order);
-}
+void MatchingEngine::match_against_book(Order& order, std::vector<Fill>& fills) {
+    const bool buying = order.side == Side::Buy;
+    while (order.remaining() > 0) {
+        // Look the best level up again for every fill: the last one may have
+        // emptied it, and the next level can be worse than the limit price.
+        PriceLevel* best = buying ? book_.best_ask() : book_.best_bid();
+        if (!best) break;
+        if (order.type == OrderType::Limit && (buying ? best->price > order.price : best->price < order.price)) break;
 
-std::vector<Fill> MatchingEngine::match_against_book(Order& order) {
-    std::vector<Fill> fills;
+        Order& maker = best->orders.front().order;
+        const Quantity quantity = std::min(order.remaining(), maker.remaining());
 
-    if (order.side == Side::Buy) {
-        while (order.remaining() > 0) {
-            auto* best = book_.best_ask();
-            if (!best) break;
-            if (order.type == OrderType::Limit && best->price > order.price) break;
+        Fill fill{};
+        fill.maker_order_id = maker.id;
+        fill.taker_order_id = order.id;
+        fill.price = maker.price;
+        fill.quantity = quantity;
+        fill.aggressor_side = order.side;
+        fill.timestamp = current_ts_;
+        fills.push_back(fill);
 
-            // Walk orders at this price level
-            while (order.remaining() > 0 && !best->orders.empty()) {
-                auto& maker_node = best->orders.front();
-                Order& maker = maker_node.order;
-                Quantity fill_qty = std::min(order.remaining(), maker.remaining());
+        order.filled_quantity += quantity;
+        maker.filled_quantity += quantity;
+        best->total_quantity -= quantity;
 
-                Fill fill{};
-                fill.maker_order_id = maker.id;
-                fill.taker_order_id = order.id;
-                fill.price = maker.price;
-                fill.quantity = fill_qty;
-                fill.aggressor_side = Side::Buy;
-                fill.timestamp = current_ts_;
-                fills.push_back(fill);
-
-                order.filled_quantity += fill_qty;
-
-                // Update the price level's total quantity to reflect the fill
-                best->total_quantity -= fill_qty;
-                maker.filled_quantity += fill_qty;
-
-                if (maker.is_filled()) {
-                    // Check for iceberg refill before cancelling
-                    Order refill_order{};
-                    bool needs_refill = (maker.hidden_quantity > 0);
-                    if (needs_refill) {
-                        refill_order = make_iceberg_refill(maker);
-                    }
-
-                    book_.cancel(maker.id);
-
-                    // Refill iceberg: add new visible slice to back of queue
-                    if (needs_refill) {
-                        add_iceberg_to_book(refill_order);
-                    }
-
-                    // Re-fetch best after cancel/refill (pointer may be invalidated)
-                    best = book_.best_ask();
-                    if (!best) break;
-                }
-            }
-        }
-    } else {
-        while (order.remaining() > 0) {
-            auto* best = book_.best_bid();
-            if (!best) break;
-            if (order.type == OrderType::Limit && best->price < order.price) break;
-
-            while (order.remaining() > 0 && !best->orders.empty()) {
-                auto& maker_node = best->orders.front();
-                Order& maker = maker_node.order;
-                Quantity fill_qty = std::min(order.remaining(), maker.remaining());
-
-                Fill fill{};
-                fill.maker_order_id = maker.id;
-                fill.taker_order_id = order.id;
-                fill.price = maker.price;
-                fill.quantity = fill_qty;
-                fill.aggressor_side = Side::Sell;
-                fill.timestamp = current_ts_;
-                fills.push_back(fill);
-
-                order.filled_quantity += fill_qty;
-
-                // Update the price level's total quantity to reflect the fill
-                best->total_quantity -= fill_qty;
-                maker.filled_quantity += fill_qty;
-
-                if (maker.is_filled()) {
-                    // Check for iceberg refill before cancelling
-                    Order refill_order{};
-                    bool needs_refill = (maker.hidden_quantity > 0);
-                    if (needs_refill) {
-                        refill_order = make_iceberg_refill(maker);
-                    }
-
-                    book_.cancel(maker.id);
-
-                    // Refill iceberg: add new visible slice to back of queue
-                    if (needs_refill) {
-                        add_iceberg_to_book(refill_order);
-                    }
-
-                    // Re-fetch best after cancel/refill (pointer may be invalidated)
-                    best = book_.best_bid();
-                    if (!best) break;
-                }
-            }
+        if (maker.is_filled()) {
+            // An iceberg's next slice goes to the back of the queue.
+            const bool more_hidden = maker.hidden_quantity > 0;
+            Order refill{};
+            if (more_hidden) refill = make_iceberg_refill(maker);
+            book_.cancel(maker.id);
+            if (more_hidden) add_iceberg_to_book(refill);
         }
     }
-
-    return fills;
 }
 
 void MatchingEngine::add_iceberg_to_book(Order& order) {
@@ -344,11 +281,11 @@ void MatchingEngine::check_stop_triggers(Price last_trade_price, std::vector<Fil
                 triggered.stop_price = 0;
                 it = stop_orders_.erase(it);
 
-                auto new_fills = match_market(triggered);
-                if (!new_fills.empty()) {
-                    last_trade_price = new_fills.back().price;
+                const size_t before = fills.size();
+                match_against_book(triggered, fills);
+                if (fills.size() > before) {
+                    last_trade_price = fills.back().price;
                     last_trade_price_ = last_trade_price;
-                    fills.insert(fills.end(), new_fills.begin(), new_fills.end());
                     triggered_any = true;  // Restart scan for cascading triggers
                     break;  // Restart the for-loop since vector was modified
                 }

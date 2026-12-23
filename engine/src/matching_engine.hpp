@@ -12,7 +12,15 @@ public:
     MatchingEngine() = default;
 
     std::vector<Fill> submit(Order& order);
+
+    // The same, writing the fills into a buffer the caller keeps between calls
+    // (it is cleared first). With the book reserved and the buffer grown, limit,
+    // market and iceberg orders then run without allocating.
+    void submit(Order& order, std::vector<Fill>& fills);
+
+    void reserve(size_t orders, size_t levels_per_side) { book_.reserve(orders, levels_per_side); }
     CancelResult cancel(OrderId id);
+    CancelResult reduce(OrderId id, Quantity quantity);  // partial cancel, keeps queue priority
 
     // Auction phase control
     void set_phase(Phase phase) noexcept { phase_ = phase; }
@@ -26,9 +34,9 @@ public:
     [[nodiscard]] size_t pegged_order_count() const noexcept { return pegged_orders_.size(); }
 
 private:
-    std::vector<Fill> match_limit(Order& order);
-    std::vector<Fill> match_market(Order& order);
-    std::vector<Fill> match_against_book(Order& order);
+    // These append to `fills`.
+    void match_limit(Order& order, std::vector<Fill>& fills);
+    void match_against_book(Order& order, std::vector<Fill>& fills);
 
     // Iceberg support
     void add_iceberg_to_book(Order& order);

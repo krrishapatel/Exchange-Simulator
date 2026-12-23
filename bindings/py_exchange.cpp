@@ -102,8 +102,9 @@ PYBIND11_MODULE(exchange_simulator, m) {
     // MatchingEngine
     py::class_<MatchingEngine>(m, "MatchingEngine")
         .def(py::init<>())
-        .def("submit", &MatchingEngine::submit)
+        .def("submit", py::overload_cast<Order&>(&MatchingEngine::submit))
         .def("cancel", &MatchingEngine::cancel)
+        .def("reduce", &MatchingEngine::reduce, py::arg("id"), py::arg("quantity"))
         .def("uncross", &MatchingEngine::uncross)
         .def("set_phase", &MatchingEngine::set_phase)
         .def("phase", &MatchingEngine::phase)

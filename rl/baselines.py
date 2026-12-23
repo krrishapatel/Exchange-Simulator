@@ -9,22 +9,20 @@ Measured over 20 seeds of 1000 steps on the default market:
 
     policy                    equity        mean|inv|   max|inv|
     hold                        0.0 +/-  0.0      0.0        0.0
-    random                   -420.6 +/- 20.4     11.0       21.9
-    always_buy_limit           52.6 +/- 32.3     18.3       25.0
-    always_sell_limit          -4.2 +/- 31.7     18.7       25.0
-    alternate_quote            25.4 +/- 11.4      4.2        8.8
-    inventory_aware            20.1 +/-  2.4      0.5        1.0
-    lean_on_imbalance          14.6 +/-  1.8      0.9        3.0
+    random                   -250.9 +/- 17.7     11.4       22.5
+    always_buy_limit           15.9 +/- 28.9     19.0       25.0
+    always_sell_limit           6.8 +/- 32.2     19.5       25.0
+    alternate_quote            -0.5 +/-  8.3      3.7        7.9
+    inventory_aware           -11.8 +/-  1.4      0.5        1.0
+    lean_on_imbalance          -1.1 +/-  2.1      1.2        3.5
 
-``inventory_aware`` is the one to beat. It earns the least of the profitable
-policies bar one, but it earns it with a t-stat around 8 and a mean absolute
-position of half a unit, so the profit is the spread rather than a directional
-bet that happened to land. ``always_buy_limit`` posts a bigger number with a
-t-stat of 1.6 and its position pinned at the limit all episode: that is a punt on
-the mid, and across 40 seeds the mid drifts up in 22 and down in 17, so there is
-no edge there to keep.
+No simple rule has an edge here. The one-sided policies post a small positive
+number with a standard error twice its size: that is a punt on the mid with the
+position pinned at the limit. The policies that stay flat give a little back,
+because a resting order tends to fill just before the price moves through it. So
+break-even is a real bar, and beating it needs a policy that knows when to quote.
 
-``random`` losing 420 is the sanity check. Two of the five actions cross the
+``random`` losing 251 is the sanity check. Two of the five actions cross the
 spread, so anything that acts without a reason pays for it, and a policy that has
 learned nothing at all should land near this number rather than near zero.
 """
